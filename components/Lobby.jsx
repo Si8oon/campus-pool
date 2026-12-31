@@ -11,10 +11,12 @@ export default function Lobby() {
   const [error, setError] = useState('');
   const [coins, setCoins] = useState(null);
   const [me, setMe] = useState(null);
-  const [table, setTable] = useState('ocean');
+  const [table, setTable] = useState('classic');
+  const [rules, setRules] = useState('classic');
+  useEffect(() => setRules(read('rules', 'classic')), []);
   const [from, setFrom] = useState('');
   useEffect(() => {
-    setTable(localStorage.getItem('table') || 'ocean');
+    setTable(localStorage.getItem('table') || 'classic');
     fetch('/api/where').then((r) => r.json()).then(({ country }) => {
       if (!country) return;
       const flag = String.fromCodePoint(...[...country].map((c) => 127397 + c.charCodeAt(0)));
@@ -131,7 +133,7 @@ export default function Lobby() {
   const friend = async () => {
     setBusy(true);
     try {
-      const { id } = await (await fetch('/api/games', { method: 'POST' })).json();
+      const { id } = await (await fetch('/api/games', { method: 'POST', body: JSON.stringify({ rules }) })).json();
       sessionStorage.setItem('host-' + id, 1);
       location.href = '/game/' + id;
     } catch {
@@ -164,6 +166,9 @@ export default function Lobby() {
         )}
         {from && <p>{from}</p>}
         {THEMES[table] && <button className="daily" style={{ background: THEMES[table][2], color: '#fff' }} onClick={nextTable}>🎱 Table: {THEMES[table][0]} (tap to change)</button>}
+        <button className="daily" onClick={() => { const next = rules === 'classic' ? 'arcade' : 'classic'; write('rules', next); setRules(next); }}>
+          {rules === 'classic' ? '🎱 Classic rules (tap for Arcade)' : '🕹️ Arcade rules: coins and combos (tap for Classic)'}
+        </button>
         <nav className="rack">
           <Link href="/play?mode=bot&level=1" className="tile wide" style={{ '--c': '#f2b705' }}><i>1</i><b>Beat the computer</b><small>Warm up on easy</small></Link>
           <Link href="/play?mode=bot&level=3" className="tile" style={{ '--c': '#d62828' }}><i>2</i><b>Strict mode</b><small>It rarely misses</small></Link>
