@@ -4,7 +4,7 @@ import Link from 'next/link';
 import * as THREE from 'three';
 import { ballTexture } from '../lib/scene';
 import { addCoins, getCoins, getStats, rank, dailyReward, claimDaily, read, write } from '../lib/coins';
-
+ 
 export default function Lobby() {
   const mount = useRef(null);
   const [busy, setBusy] = useState(false);
@@ -22,7 +22,7 @@ export default function Lobby() {
     sessionStorage.setItem('cup', 1);
     location.href = '/play?mode=cup';
   };
-
+ 
   useEffect(() => {
     const el = mount.current;
     const scene = new THREE.Scene();
@@ -32,14 +32,14 @@ export default function Lobby() {
     const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
     renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
     el.appendChild(renderer.domElement);
-
+ 
     scene.add(new THREE.AmbientLight(0xffffff, 0.9));
     const lamps = [0xff2bd6, 0x22d3ee, 0xffc53d].map((color) => {
       const lamp = new THREE.PointLight(color, 900);
       scene.add(lamp);
       return lamp;
     });
-
+ 
     const rand = (n) => (Math.random() - 0.5) * n;
     const floaters = [];
     const add = (mesh) => {
@@ -60,7 +60,7 @@ export default function Lobby() {
       chip.add(dot);
       add(chip);
     }
-
+ 
     const ring = new THREE.Mesh(new THREE.TorusGeometry(15, 0.15, 12, 120), new THREE.MeshBasicMaterial({ color: 0xff2bd6 }));
     const ring2 = new THREE.Mesh(new THREE.TorusGeometry(19, 0.08, 12, 120), new THREE.MeshBasicMaterial({ color: 0x22d3ee }));
     ring.position.z = ring2.position.z = -12;
@@ -69,7 +69,7 @@ export default function Lobby() {
       new THREE.PointsMaterial({ color: 0xffd76a, size: 0.18, transparent: true, blending: THREE.AdditiveBlending })
     );
     scene.add(ring, ring2, stars);
-
+ 
     const mouse = { x: 0, y: 0 };
     const move = (e) => { mouse.x = e.clientX / window.innerWidth - 0.5; mouse.y = e.clientY / window.innerHeight - 0.5; };
     window.addEventListener('pointermove', move);
@@ -80,7 +80,7 @@ export default function Lobby() {
     };
     const observer = new ResizeObserver(resize);
     observer.observe(el);
-
+ 
     const calm = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
     let frame, last = 0, t = 0;
     const loop = (now) => {
@@ -103,7 +103,7 @@ export default function Lobby() {
       frame = requestAnimationFrame(loop);
     };
     frame = requestAnimationFrame(loop);
-
+ 
     return () => {
       cancelAnimationFrame(frame);
       observer.disconnect();
@@ -112,7 +112,7 @@ export default function Lobby() {
       renderer.domElement.remove();
     };
   }, []);
-
+ 
   const friend = async () => {
     setBusy(true);
     try {
@@ -124,7 +124,7 @@ export default function Lobby() {
       setBusy(false);
     }
   };
-
+ 
   return (
     <div className="lobby">
       <div ref={mount} className="sky" />
@@ -153,7 +153,7 @@ export default function Lobby() {
           <button className="tile" style={{ '--c': '#1d4ed8' }} onClick={friend} disabled={busy}><i>3</i><b>{busy ? 'Setting up…' : 'Challenge a friend'}</b><small>Send a link</small></button>
           <button className="tile" style={{ '--c': '#6d28d9' }} onClick={cup}><i>4</i><b>Campus Cup</b><small>50 coins in, 300 bonus</small></button>
           <Link href="/play?mode=local" className="tile" style={{ '--c': '#15803d' }}><i>5</i><b>Pass and play</b><small>2 players, 1 device</small></Link>
-          <div className="tile soon" style={{ '--c': '#f97316' }}><i>6</i><b>Car racing</b><small>Coming soon</small></div>
+          <Link href="/race" className="tile" style={{ '--c': '#f97316' }}><i>6</i><b>Campus Race</b><small>3 laps, beat 3 cars</small></Link>
         </nav>
         <p role="status">{error}</p>
         <footer><Link href="/rules">Rules, terms and privacy</Link> · Made by Simon</footer>
@@ -161,3 +161,4 @@ export default function Lobby() {
     </div>
   );
 }
+ 
