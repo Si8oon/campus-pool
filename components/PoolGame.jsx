@@ -196,9 +196,12 @@ export default function PoolGame({ gameId, mode = 'local', level = 1 }) {
           const had = !!s.groups, shooter = s.turn, sunk = shot.potted.filter((id) => id).length;
           if (result) { Object.assign(s, result); result = null; } else finish(s, shot);
           reward(shooter, sunk);
-          const words = s.winner !== null ? null : s.hand ? 'FOUL!'
-            : !had && s.groups ? (s.groups[shooter] ? 'STRIPES!' : 'SOLIDS!')
-            : s.turn === shooter && sunk ? 'NICE! SHOOT AGAIN' : null;
+          const pick = (...list) => list[Math.floor(Math.random() * list.length)];
+          const words = s.winner !== null ? null
+            : s.hand ? (shot.potted.includes(0) ? pick('SCRATCH! 😂', 'CHALE, SCRATCH!') : pick('FOUL!', 'EII, FOUL!'))
+            : !had && s.groups ? (s.groups[shooter] ? 'STRIPES! NOW WE TALKING' : 'SOLIDS! NOW WE TALKING')
+            : s.turn === shooter && sunk ? (sunk > 1 ? pick('DOUBLE TROUBLE 🔥', 'TOO SWEET!') : pick('NOW WE TALKING!', 'CLEAN! 😏', 'SHARP SHARP!', 'SHOOT AGAIN!'))
+            : !sunk ? pick('UNLUCKY 😬', 'SO CLOSE!', null, null) : null;
           if (words) setShout({ text: words, key: Date.now() });
           shot = null; redraw((n) => n + 1);
         }

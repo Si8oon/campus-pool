@@ -73,10 +73,16 @@ body,.big,button,input{font-family:Outfit,system-ui,sans-serif}
 @keyframes drop{from{transform:translateY(-200px) rotate(-360deg)}}
 .shout{position:absolute;inset:40% 0 auto;text-align:center;pointer-events:none;font:400 clamp(28px,7vw,64px) Bungee,Impact,sans-serif;color:#ffd23f;text-shadow:0 4px 0 #9a4d00,0 0 24px #000;animation:shout 1.8s forwards}
 @keyframes shout{0%{opacity:0;transform:scale(.3)}15%{opacity:1;transform:scale(1.15)}25%,75%{opacity:1;transform:scale(1)}100%{opacity:0;transform:translateY(-30px)}}
-.chat{padding:0 10px}
-.chat ul{list-style:none;margin:0;padding:0;font-size:14px;overflow-wrap:anywhere}
-.chat form{display:flex;gap:8px;padding-top:4px}
-.chat input{flex:1;min-width:0;padding:10px 14px;border-radius:20px;border:1px solid #ffffff33;background:#0006;color:#fff;font-size:16px}
+.chat{position:relative;padding:2px 8px}
+.chat ul{position:absolute;bottom:100%;left:8px;right:8px;margin:0;padding:0;list-style:none;display:flex;flex-direction:column;align-items:flex-start;gap:4px;pointer-events:none}
+.chat li{max-width:70%;padding:6px 12px;border-radius:16px 16px 16px 4px;background:#000c;font-size:14px;overflow-wrap:anywhere;animation:fade 5s forwards}
+.chat li.mine{align-self:flex-end;border-radius:16px 16px 4px 16px;background:#1d6fd8e6}
+@keyframes fade{0%{opacity:0;transform:translateY(8px)}5%,80%{opacity:1;transform:none}100%{opacity:0;visibility:hidden}}
+.emotes{display:flex;justify-content:center;gap:8px}
+.chat button{padding:7px 12px;border-radius:20px;background:#ffffff1f}
+.panel{position:absolute;bottom:100%;left:8px;right:8px;display:flex;flex-wrap:wrap;gap:6px;padding:10px;border-radius:16px;background:#111a33f5;z-index:2}
+.panel form{display:flex;gap:6px;width:100%}
+.panel input{flex:1;min-width:0;padding:10px 14px;border-radius:20px;border:0;background:#fff;color:#111;font-size:16px}
 @media(max-width:600px),(max-height:500px){
 header{padding:4px;gap:4px}.player{padding:4px}.player b{font-size:12px;margin-bottom:2px}.tray{gap:2px}.slot{width:15px;height:15px;font-size:8px;line-height:15px}
 footer{padding:4px 8px;gap:6px;font-size:13px}footer button{padding:6px 8px}footer meter{width:18%}}

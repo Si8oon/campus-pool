@@ -18,26 +18,37 @@ export function Rail({ ids }) {
   );
 }
  
+const QUICK = ['Nice shot 😏', 'Chale, relax 😂', 'Now we talking 🔥', 'So close!', 'Your turn oo', 'Rematch?'];
+ 
 export function Chat({ messages, seat, onSend }) {
   const [text, setText] = useState('');
-  const send = async (e) => {
-    e.preventDefault();
-    const value = text.trim();
-    if (!value) return;
+  const [open, setOpen] = useState(false);
+  const send = async (value) => {
+    if (!value.trim()) return;
+    setOpen(false);
     setText('');
-    if (!(await onSend(value))) setText(value);
+    if (!(await onSend(value.trim()))) setText(value);
   };
   return (
     <section className="chat">
       <ul aria-live="polite">
-        {messages.slice(-3).map((m) => (
-          <li key={m.id}><b>{m.seat === seat ? 'You' : 'Friend'}:</b> {m.text}</li>
+        {messages.slice(-2).map((m) => (
+          <li key={m.id} className={m.seat === seat ? 'mine' : ''}>{m.text}</li>
         ))}
       </ul>
-      <form onSubmit={send}>
-        <input value={text} onChange={(e) => setText(e.target.value)} maxLength={120} placeholder="Say something…" aria-label="Message" />
-        <button>Send</button>
-      </form>
+      {open && (
+        <div className="panel">
+          {QUICK.map((q) => <button key={q} onClick={() => send(q)}>{q}</button>)}
+          <form onSubmit={(e) => { e.preventDefault(); send(text); }}>
+            <input value={text} onChange={(e) => setText(e.target.value)} maxLength={120} placeholder="Say something…" aria-label="Message" />
+            <button>Send</button>
+          </form>
+        </div>
+      )}
+      <div className="emotes">
+        {['😂', '🔥', '👏', '😬'].map((e) => <button key={e} onClick={() => send(e)}>{e}</button>)}
+        <button aria-expanded={open} onClick={() => setOpen(!open)}>💬 Chat</button>
+      </div>
     </section>
   );
 }
