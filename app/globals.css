@@ -128,3 +128,18 @@ footer>span,footer>a{padding:9px 14px;border-radius:12px;background:#ffffff14;te
 footer>a{margin-right:auto}
 footer button{padding:10px 14px;white-space:nowrap;border-radius:12px}
 }
+/* Phone portrait: vertical power meter and slimmer bars, so the table can grow */
+@media(max-width:600px) and (orientation:portrait){
+main:not(.race)>header{padding:4px 8px}
+header>.player{padding:4px 8px}
+header .mid{flex-direction:row;gap:4px}header .mid>span{display:none}
+header .mid time,header .mid button{padding:4px 6px}
+main:not(.race)>footer{gap:4px 8px;padding:4px 10px 6px}
+footer p{font-size:13px;line-height:1.2}
+footer>span,footer>a{padding:6px 12px}
+footer button{padding:7px 14px}
+footer .power{position:fixed;right:5px;top:28%;width:26px;min-width:0;height:40%}
+.power i{background:linear-gradient(0deg,#22d3ee,#a3e635 30%,#facc15 55%,#fb7185 80%,#ff2d00);clip-path:inset(calc((1 - var(--p)) * 100%) 0 0 0)}
+.power::after{background:repeating-linear-gradient(175deg,transparent 0 8px,#05070dcc 8px 10px)}
+.power b{writing-mode:vertical-rl;transform:rotate(180deg);font-size:11px}
+}
