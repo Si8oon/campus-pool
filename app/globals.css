@@ -47,7 +47,7 @@ button{border:0;border-radius:10px;padding:10px 14px;background:#d9342b;color:#f
 @keyframes roll{to{transform:rotate(360deg)}}
 @media(prefers-reduced-motion:reduce){.tile,.tile:hover i{transition:none;animation:none}}
 .doc{max-width:680px;margin:0 auto;padding:24px;line-height:1.6}.doc a{color:#ffd76a}
-
+ 
 body,.big,button,input{font-family:Outfit,system-ui,sans-serif}
 .lobby{background:radial-gradient(circle at 50% 30%,#10504a,#04141a 75%)}
 .menu h1{font-family:Bungee,Impact,sans-serif;letter-spacing:1px;line-height:1;animation:none;text-shadow:none;filter:drop-shadow(0 6px 0 #00000080)}
@@ -64,3 +64,21 @@ body,.big,button,input{font-family:Outfit,system-ui,sans-serif}
 .tile b{align-self:end;font-weight:800;font-size:18px}.tile small{align-self:start;opacity:.8}
 .tile:hover,.tile:focus-visible{transform:translateY(-4px);box-shadow:0 14px 34px color-mix(in srgb,var(--c) 55%,transparent)}
 @media(min-width:700px){.rack{grid-template-columns:repeat(2,1fr)}.tile.wide{grid-column:auto}}
+.play{position:relative;flex:1;min-height:0;display:flex}
+.play .table{min-width:0}
+.return{width:34px;margin:8px 6px 8px 0;padding:5px 0;border:2px solid #c98a1b;border-radius:20px;background:#0008;display:flex;flex-direction:column-reverse;align-items:center;gap:3px;overflow:hidden}
+.return span{flex:0 1 22px;width:22px;min-height:0;border-radius:50%;display:grid;place-items:center}
+.return i{width:12px;height:12px;border-radius:50%;background:#fff;color:#111;font:800 8px/12px system-ui;text-align:center}
+.drop{animation:drop .5s ease-in}
+@keyframes drop{from{transform:translateY(-200px) rotate(-360deg)}}
+.shout{position:absolute;inset:40% 0 auto;text-align:center;pointer-events:none;font:400 clamp(28px,7vw,64px) Bungee,Impact,sans-serif;color:#ffd23f;text-shadow:0 4px 0 #9a4d00,0 0 24px #000;animation:shout 1.8s forwards}
+@keyframes shout{0%{opacity:0;transform:scale(.3)}15%{opacity:1;transform:scale(1.15)}25%,75%{opacity:1;transform:scale(1)}100%{opacity:0;transform:translateY(-30px)}}
+.chat{padding:0 10px}
+.chat ul{list-style:none;margin:0;padding:0;font-size:14px;overflow-wrap:anywhere}
+.chat form{display:flex;gap:8px;padding-top:4px}
+.chat input{flex:1;min-width:0;padding:10px 14px;border-radius:20px;border:1px solid #ffffff33;background:#0006;color:#fff;font-size:16px}
+@media(max-width:600px),(max-height:500px){
+header{padding:4px;gap:4px}.player{padding:4px}.player b{font-size:12px;margin-bottom:2px}.tray{gap:2px}.slot{width:15px;height:15px;font-size:8px;line-height:15px}
+footer{padding:4px 8px;gap:6px;font-size:13px}footer button{padding:6px 8px}footer meter{width:18%}}
+@media(prefers-reduced-motion:reduce){.shout{animation-duration:1.8s}}
+ 

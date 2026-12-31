@@ -1,6 +1,6 @@
 import Link from 'next/link';
 export const metadata = { title: 'Rules and terms · Campus Pool' };
-
+ 
 export default function Rules() {
   return (
     <article className="doc">
@@ -19,8 +19,9 @@ export default function Rules() {
       <h2>Fair play and terms</h2>
       <p>Be respectful, do not cheat, and do not use the game to harass anyone. This is an early test version: it may break, and games or coins may be lost.</p>
       <h2>Privacy</h2>
-      <p>There are no accounts, and the game does not ask for your name, email or phone number. Coins are saved in your browser. Online games are held temporarily in server memory. The hosting provider may log technical data such as IP addresses.</p>
+      <p>There are no accounts, and the game does not ask for your name, email or phone number. Coins are saved in your browser. Friend games, including chat messages, are stored in our database. Do not put private information in the chat. The hosting provider may log technical data such as IP addresses.</p>
       <p><strong>Made by Simon.</strong></p>
     </article>
   );
 }
+ 

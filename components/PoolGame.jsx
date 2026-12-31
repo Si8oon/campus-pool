@@ -3,12 +3,17 @@ import { useEffect, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { R, W, H, DT, newGame, strike, step, finish, fits, left } from '../lib/sim';
 import { createScene, COLORS } from '../lib/scene';
+import { Shout, Rail, Chat } from './Extras';
 import { botShot } from '../lib/bot';
 import { addCoins, getCoins, record, read } from '../lib/coins';
-
+ 
 export default function PoolGame({ gameId, mode = 'local', level = 1 }) {
   const vsBot = !gameId && (mode === 'bot' || mode === 'cup');
   const [over, setOver] = useState(null);
+  const [shout, setShout] = useState(null);
+  const [chat, setChat] = useState([]);
+  const sendRef = useRef(null);
+  const potOrder = useRef([]);
   const [coins, setCoins] = useState(null);
   const [asking, setAsking] = useState(false);
   const [accepted, setAccepted] = useState(false);
@@ -23,11 +28,13 @@ export default function PoolGame({ gameId, mode = 'local', level = 1 }) {
   const [power, setPower] = useState(0);
   const game = useRef(null);
   if (!game.current) game.current = newGame();
-
+ 
   useEffect(() => {
     const s = (game.current = newGame());
     redraw((n) => n + 1);
     setOver(null);
+    setShout(null);
+    potOrder.current = [];
     const cupRound = mode === 'cup' ? Number(sessionStorage.getItem('cup')) : 0;
     if (mode === 'cup' && !cupRound) { location.href = '/'; return; }
     const skill = cupRound || level;
@@ -37,7 +44,7 @@ export default function PoolGame({ gameId, mode = 'local', level = 1 }) {
     const observer = new ResizeObserver(view.resize);
     observer.observe(el);
     for (const m of view.balls) m.rotation.set(-Math.PI / 2, -Math.PI / 2, 0);
-
+ 
     let version = 0, seat = null, token = null, joined = 0, busy = false, result = null, alive = true, timer;
     const canShoot = () => !shot && !busy && s.winner === null && !(vsBot && s.turn === 1) && (!gameId || (joined === 2 && seat === s.turn));
     const receive = (data) => {
@@ -45,6 +52,7 @@ export default function PoolGame({ gameId, mode = 'local', level = 1 }) {
       if (data.error) { setNet((n) => ({ ...n, error: data.error })); return; }
       if (data.token) { token = data.token; seat = data.seat; sessionStorage.setItem('pool-' + gameId, token); }
       joined = data.joined;
+      if (data.chat) setChat(data.chat);
       setNet({ seat, joined, error: '' });
       if (shot || data.version < version) return;
       if (data.version === version + 1 && data.last) { // replay the other side's shot
@@ -61,8 +69,14 @@ export default function PoolGame({ gameId, mode = 'local', level = 1 }) {
     const call = (body) => fetch('/api/games/' + gameId, body && { method: 'POST', body: JSON.stringify(body) })
       .then((r) => r.json())
       .catch(() => ({ error: 'Connection lost. Retrying…' }));
+    sendRef.current = async (text) => {
+      const data = await call({ token, text });
+      if (data.chat) setChat(data.chat);
+      return !data.error;
+    };
     const poll = async () => {
       const data = await call(token ? null : { token: sessionStorage.getItem('pool-' + gameId) });
+      if (data.chat) setChat(data.chat);
       if (!busy && !(s.hand && seat === s.turn && data.version === version && data.joined === joined)) receive(data);
       if (alive) timer = setTimeout(poll, 1000);
     };
@@ -78,7 +92,7 @@ export default function PoolGame({ gameId, mode = 'local', level = 1 }) {
       osc.connect(gain).connect(audio.destination);
       osc.start(); osc.stop(t + 0.06);
     };
-
+ 
     const ray = new THREE.Raycaster(), plane = new THREE.Plane(new THREE.Vector3(0, 1, 0), -R);
     const point = (e) => {
       const b = el.getBoundingClientRect();
@@ -116,7 +130,7 @@ export default function PoolGame({ gameId, mode = 'local', level = 1 }) {
       drag = null; pull = 0; setPower(0);
     };
     el.onpointercancel = () => { drag = null; pull = 0; setPower(0); };
-
+ 
     const axis = new THREE.Vector3();
     const bar = (mesh, x, z, a, length) => {
       mesh.position.set(x + (Math.cos(a) * length) / 2, R, z + (Math.sin(a) * length) / 2);
@@ -146,7 +160,7 @@ export default function PoolGame({ gameId, mode = 'local', level = 1 }) {
       view.cue.position.set(c.x - dx * back, R + 1, c.y - dz * back);
       view.cue.rotation.y = -angle;
     }
-
+ 
     const pay = (n) => { addCoins(n); setCoins(getCoins()); };
     const jingle = (notes) => notes.forEach((f, i) => setTimeout(() => sound(f, 1), i * 140));
     function reward(shooter, sunk) {
@@ -171,17 +185,21 @@ export default function PoolGame({ gameId, mode = 'local', level = 1 }) {
       jingle(won ? [523, 659, 784, 1046] : draw ? [440, 440] : [392, 330, 262]);
       setOver({ title: draw ? 'DRAW 🤝' : won ? (cupRound === 3 ? 'CHAMPION 🏆' : 'YOU WIN 🎉') : 'YOU LOSE 😬', prize, next: gameId ? null : next });
     }
-
-    let frame, last = performance.now(), saved = 0;
+ 
+    let frame, last = performance.now(), saved = 0, dropped = 0;
     function loop(now) {
-      saved += Math.min(0.05, (now - last) / 1000);
+      saved += Math.min(0.05, (now - last) / 1000) * 1.15; // game speed
       last = now;
       while (saved >= DT) {
         saved -= DT;
         if (shot && !step(s.balls, shot, sound)) {
-          const shooter = s.turn, sunk = shot.potted.filter((id) => id).length;
+          const had = !!s.groups, shooter = s.turn, sunk = shot.potted.filter((id) => id).length;
           if (result) { Object.assign(s, result); result = null; } else finish(s, shot);
           reward(shooter, sunk);
+          const words = s.winner !== null ? null : s.hand ? 'FOUL!'
+            : !had && s.groups ? (s.groups[shooter] ? 'STRIPES!' : 'SOLIDS!')
+            : s.turn === shooter && sunk ? 'NICE! SHOOT AGAIN' : null;
+          if (words) setShout({ text: words, key: Date.now() });
           shot = null; redraw((n) => n + 1);
         }
       }
@@ -192,6 +210,7 @@ export default function PoolGame({ gameId, mode = 'local', level = 1 }) {
         m.position.set(b.x, R, b.y);
         m.visible = !b.out;
       }
+      if (shot && shot.potted.length !== dropped) { dropped = shot.potted.length; redraw((n) => n + 1); }
       // Computer's turn: think, swing the cue into line, draw it back, then strike.
       if (vsBot && s.turn === 1 && !shot && s.winner === null) {
         plan ||= { start: now, from: angle, move: null };
@@ -214,7 +233,7 @@ export default function PoolGame({ gameId, mode = 'local', level = 1 }) {
     }
     frame = requestAnimationFrame(loop);
     if (gameId && (accepted || sessionStorage.getItem('pool-' + gameId) || sessionStorage.getItem('host-' + gameId))) poll();
-
+ 
     return () => {
       alive = false;
       clearTimeout(timer);
@@ -225,7 +244,7 @@ export default function PoolGame({ gameId, mode = 'local', level = 1 }) {
       view.renderer.domElement.remove();
     };
   }, [round, gameId, mode, level, accepted]);
-
+ 
   const invite = async () => {
     try { await navigator.clipboard.writeText(location.href); alert('Link copied. Send it to your friend.'); }
     catch { prompt('Copy this link:', location.href); }
@@ -234,9 +253,11 @@ export default function PoolGame({ gameId, mode = 'local', level = 1 }) {
     const { id } = await (await fetch('/api/games', { method: 'POST' })).json();
     location.href = '/game/' + id;
   };
-
+ 
   const s = game.current;
   const name = (p) => (vsBot ? (p ? 'Computer 🤖' : 'You') : `Player ${p + 1}`);
+  potOrder.current = potOrder.current.filter((id) => s.balls[id].out);
+  for (const b of s.balls) if (b.id && b.out && !potOrder.current.includes(b.id)) potOrder.current.push(b.id);
   return (
     <main>
       <header>
@@ -254,7 +275,12 @@ export default function PoolGame({ gameId, mode = 'local', level = 1 }) {
           );
         })}
       </header>
-      <div ref={mount} className="table" />
+      <div className="play">
+        <div ref={mount} className="table" />
+        <Rail ids={potOrder.current} />
+        <Shout shout={shout} />
+      </div>
+      {gameId && net.joined === 2 && <Chat messages={chat} seat={net.seat} onSend={(t) => sendRef.current(t)} />}
       <footer>
         <span>🪙 {coins}</span>
         <a href="/" style={{ color: '#fff' }}>Home</a>
@@ -287,3 +313,4 @@ export default function PoolGame({ gameId, mode = 'local', level = 1 }) {
     </main>
   );
 }
+ 
