@@ -7,17 +7,7 @@ import { createScene, COLORS } from '../lib/scene';
 import { Shout, Rail, Chat } from './Extras';
 import { TABLES } from '../lib/tables';
 import { botShot } from '../lib/bot';
-import { addCoins, getCoins, record, read, getStats } from '../lib/coins';
-
-function Clock({ stopped }) {
-  const [secs, setSecs] = useState(0);
-  useEffect(() => {
-    if (stopped) return;
-    const t = setInterval(() => setSecs((n) => n + 1), 1000);
-    return () => clearInterval(t);
-  }, [stopped]);
-  return <time>{Math.floor(secs / 60)}:{String(secs % 60).padStart(2, '0')}</time>;
-}
+import { addCoins, getCoins, record, read, write, getStats } from '../lib/coins';
 
 export default function PoolGame({ gameId, mode = 'local', level = 1, stake = 0 }) {
   const vsBot = !gameId && (mode === 'bot' || mode === 'cup' || mode === 'table');
@@ -42,12 +32,12 @@ export default function PoolGame({ gameId, mode = 'local', level = 1, stake = 0 
   const [, redraw] = useState(0);
   const [power, setPower] = useState(0);
   const [clock, setClock] = useState({ left: 30, total: 30 });
-  const [locked, setLocked] = useState(false);
-  const [lockHint, setLockHint] = useState(false);
-  const lockHintTimer = useRef(null);
-  const [wrongAim, setWrongAim] = useState('');
-  const wrongTimer = useRef(null);
-  const [hint, setHint] = useState(true);
+  const [lockTip, setLockTip] = useState(false);
+  const [secs, setSecs] = useState(0);
+  const [warning, setWarning] = useState('');
+  const warnTimer = useRef(null);
+  const [hint, setHint] = useState(false);
+  useEffect(() => { if (!read('hinted', false)) { setHint(true); write('hinted', true); setTimeout(() => setHint(false), 5000); } }, []);
   const powerRef = useRef(null);
   const [spin, setSpin] = useState({ x: 0, y: 0 });
   const [spinOpen, setSpinOpen] = useState(false);
@@ -59,6 +49,7 @@ export default function PoolGame({ gameId, mode = 'local', level = 1, stake = 0 
 
   useEffect(() => {
     const s = (game.current = newGame(mode === 'cup' ? 'arcade' : mode === 'table' ? 'classic' : read('rules', 'classic')));
+    s.timer = read('timer', false);
     redraw((n) => n + 1);
     setOver(null);
     setShout(null);
@@ -83,7 +74,7 @@ export default function PoolGame({ gameId, mode = 'local', level = 1, stake = 0 
       if (data.token) { token = data.token; seat = data.seat; sessionStorage.setItem('pool-' + gameId, token); }
       joined = data.joined;
       if (data.chat) setChat(data.chat);
-      setNet({ seat, joined, error: '' });
+      setNet({ seat, joined, error: '', names: data.names });
       if (shot || data.version < version) return;
       if (data.version === version + 1 && data.last) { // replay the other side's shot
         s.balls = structuredClone(data.last.before);
@@ -110,7 +101,7 @@ export default function PoolGame({ gameId, mode = 'local', level = 1, stake = 0 
       if (!busy && !(s.hand && seat === s.turn && data.version === version && data.joined === joined)) receive(data);
       if (alive) timer = setTimeout(poll, 1000);
     };
-    let tellNow = () => {}, tickAt = 0;
+    let tellNow = () => {};
     let shot = null, drag = null, angle = 0, pull = 0, audio, lastSound = 0;
     const sound = (freq, strength) => {
       const t = audio?.currentTime;
@@ -205,17 +196,13 @@ export default function PoolGame({ gameId, mode = 'local', level = 1, stake = 0 
     }
 
     // Aim first (drag on the table), then pull the power bar and release.
-    let lock = false, pullStart = null, left_ = turnLimit(s), turnKey = '', reported = '', shownAt = 0;
+    let lock = false, pullStart = null;
     const meter = powerRef.current;
-
+    // Warn before a foul: checks which ball the aim line meets first.
     const checkAim = () => {
       if (!s.groups || s.breaking || s.winner !== null) return '';
       const c = s.balls[0], dx = Math.cos(angle), dz = Math.sin(angle);
-      let dist = Math.min(
-        dx ? (Math.sign(dx) * (W / 2 - R) - c.x) / dx : Infinity,
-        dz ? (Math.sign(dz) * (H / 2 - R) - c.y) / dz : Infinity
-      );
-      let target = null;
+      let dist = Infinity, target = null;
       for (const b of s.balls) {
         if (!b.id || b.out) continue;
         const along = (b.x - c.x) * dx + (b.y - c.y) * dz;
@@ -224,38 +211,18 @@ export default function PoolGame({ gameId, mode = 'local', level = 1, stake = 0 
         const d = along - Math.sqrt(4 * R * R - off * off);
         if (d < dist) { dist = d; target = b; }
       }
-      const onEight = !left(s, s.groups[s.turn]);
-      if (onEight) {
-        return target && target.id === 8 ? '' : '⚠️ You are on the 8-ball! Aim at the 8-ball.';
-      }
-      if (!target) return '⚠️ Aiming at nothing — you will foul!';
-      const mine = target.id !== 8 && ((target.id > 8) === !!s.groups[s.turn]);
-      if (!mine) {
-        const groupName = s.groups[s.turn] ? 'Stripes' : 'Solids';
-        return `⚠️ Wrong ball! You're on ${groupName}.`;
-      }
-      return '';
+      if (!left(s, s.groups[s.turn])) return target?.id === 8 ? '' : '⚠️ You are on the 8-ball! Aim at it.';
+      if (!target) return '⚠️ No ball on this line';
+      if (target.id !== 8 && (target.id > 8) === !!s.groups[s.turn]) return '';
+      return `⚠️ Wrong ball! You're on ${s.groups[s.turn] ? 'Stripes' : 'Solids'}.`;
     };
-
     const setLock = (v) => {
       lock = v;
-      setLocked(v);
-      clearTimeout(lockHintTimer.current);
-      clearTimeout(wrongTimer.current);
-      if (v) {
-        setLockHint(true);
-        lockHintTimer.current = setTimeout(() => setLockHint(false), 3000);
-        const msg = checkAim();
-        if (msg) {
-          setWrongAim(msg);
-          wrongTimer.current = setTimeout(() => setWrongAim(''), 3000);
-        } else {
-          setWrongAim('');
-        }
-      } else {
-        setLockHint(false);
-        setWrongAim('');
-      }
+      clearTimeout(warnTimer.current);
+      const message = v ? checkAim() : '';
+      setWarning(message);
+      if (message) warnTimer.current = setTimeout(() => setWarning(''), 3000);
+      if (v && !read('lockSeen', false)) { write('lockSeen', true); setLockTip(true); setTimeout(() => setLockTip(false), 2500); }
     };
     const around = (p) => Math.atan2(p.z - s.balls[0].y, p.x - s.balls[0].x);
     const tableDown = el.onpointerdown, tableMove = el.onpointermove, tableUp = el.onpointerup;
@@ -293,23 +260,7 @@ export default function PoolGame({ gameId, mode = 'local', level = 1, stake = 0 
       pull = 0; setPower(0);
     };
     function shoot() {
-      if (needCall() && call8 === null) {
-        if (gameId) {
-          s.msg = 'Tap a pocket to call the 8-ball first.';
-          return redraw((n) => n + 1);
-        }
-        // Solo/bot: auto-call the pocket closest to the aim line so it never blocks the shot
-        const c = s.balls[0], dx = Math.cos(angle), dz = Math.sin(angle);
-        let best = 0, bestScore = -Infinity;
-        POCKETS.forEach((p, i) => {
-          const dist = Math.hypot(p.x - c.x, p.y - c.y);
-          const dot = ((p.x - c.x) * dx + (p.y - c.y) * dz) / (dist || 1);
-          const score = dot - dist * 0.002;
-          if (score > bestScore) { bestScore = score; best = i; }
-        });
-        call8 = best;
-      }
-      sound(300, pull);
+            sound(300, pull);
       setLock(false); setHint(false);
       if (gameId) {
         busy = true;
@@ -352,7 +303,7 @@ export default function PoolGame({ gameId, mode = 'local', level = 1, stake = 0 
     const jingle = (notes) => notes.forEach((f, i) => setTimeout(() => sound(f, 1), i * 140));
     function reward(shooter, sunk) {
       call8 = null;
-      if (mode === 'local' && !gameId) { if (s.winner !== null) setOver({ won, draw, reason: s.reason, title: s.msg }); return; }
+      if (mode === 'local' && !gameId) { if (s.winner !== null) setOver({ title: s.msg }); return; }
       const me = gameId ? seat : 0;
       if (vsBot && shooter === 1 && s.turn === 1 && s.winner === null) s.msg = 'Computer potted, so it shoots again';
       let bonus = 0;
@@ -374,7 +325,7 @@ export default function PoolGame({ gameId, mode = 'local', level = 1, stake = 0 
       pay(prize);
       record(won ? 'wins' : draw ? 'draws' : 'losses');
       jingle(won ? [523, 659, 784, 1046] : draw ? [440, 440] : [392, 330, 262]);
-      setOver({ title: draw ? 'DRAW 🤝' : won ? (cupRound === 3 ? 'CHAMPION 🏆' : 'YOU WIN 🎉') : 'YOU LOSE 😬', prize, next: gameId ? null : next });
+      setOver({ won, draw, reason: s.reason, title: draw ? 'DRAW 🤝' : won ? (cupRound === 3 ? 'CHAMPION 🏆' : 'YOU WIN 🎉') : 'YOU LOSE 😬', prize, next: gameId ? null : next });
     }
 
     meter.onpointerdown = (e) => { if (!canShoot()) return; audio ||= new AudioContext(); meter.setPointerCapture(e.pointerId); pullStart = e.clientX; };
@@ -387,23 +338,32 @@ export default function PoolGame({ gameId, mode = 'local', level = 1, stake = 0 
       angle += d; setLock(true); setHint(false);
       drag = { fine: true }; tellNow(); drag = null;
     };
-    function tick(dt, now) {
+    // Optional turn timer: only runs when this game has it switched on.
+    let timeLeft = turnLimit(s), turnKey = '', reported = '', tickAt = 0, shown = -1;
+    function tick(now) {
+      const dt = Math.min(0.5, (now - (tickAt || now)) / 1000);
+      tickAt = now;
+      if (!s.timer) return;
       const key = `${s.turn}:${s.shots || 0}:${s.skips || 0}`;
       const waiting = !!gameId && joined < 2;
-      if (key !== turnKey || shot || waiting) {
-        if (key !== turnKey) { setLock(false); pullStart = null; }
-        turnKey = key; left_ = turnLimit(s);
-      } else if (s.winner === null && !pausedRef.current) left_ -= dt;
-      if (left_ <= 0 && !shot && !busy && s.winner === null) {
+      if (key !== turnKey || shot || waiting) { turnKey = key; timeLeft = turnLimit(s); }
+      else if (s.winner === null && !pausedRef.current) timeLeft -= dt;
+      if (timeLeft <= 0 && !shot && !busy && s.winner === null) {
+        const timeUp = () => setShout({ text: "TIME'S UP! TURN SKIPPED", key: Date.now() });
         if (!gameId) {
-          skipTurn(s); plan = null; drag = null; aimDrag = null; call8 = null; pull = 0; setPower(0);
-          setShout({ text: "TIME'S UP! TURN SKIPPED", key: Date.now() }); redraw((n) => n + 1);
-        } else if (reported !== key && (seat === s.turn || left_ < -10.5)) {
-          reported = key; drag = null; aimDrag = null; pull = 0; setPower(0);
-          call({ token, timeout: true }).then((data) => { receive(data); if (data.state?.msg.startsWith("Time's")) setShout({ text: "TIME'S UP! TURN SKIPPED", key: Date.now() }); else reported = ''; live?.send({ type: 'broadcast', event: 'moved', payload: {} }); });
+          skipTurn(s); plan = null; drag = null; aimDrag = null; pullStart = null; call8 = null; pull = 0; setPower(0);
+          timeUp(); redraw((n) => n + 1);
+        } else if (reported !== key && (seat === s.turn || timeLeft < -10.5)) {
+          reported = key; drag = null; aimDrag = null; pullStart = null; pull = 0; setPower(0);
+          call({ token, timeout: true }).then((data) => {
+            receive(data);
+            if (data.state?.msg.startsWith("Time's")) timeUp(); else reported = '';
+            live?.send({ type: 'broadcast', event: 'moved', payload: {} });
+          });
         }
       }
-      if (now - shownAt > 200) { shownAt = now; setClock({ left: Math.max(0, Math.ceil(left_)), total: turnLimit(s) }); }
+      const whole = Math.max(0, Math.ceil(timeLeft));
+      if (whole !== shown) { shown = whole; setSecs(whole); }
     }
 
     let frame, last = performance.now(), saved = 0, dropped = 0;
@@ -448,7 +408,7 @@ export default function PoolGame({ gameId, mode = 'local', level = 1, stake = 0 
           if (age > 2400) { call8 = plan.move.call ?? null; shot = strike(s, plan.move.angle, plan.move.power, call8); sound(300, plan.move.power); plan = null; pull = 0; }
         }
       }
-      tick(Math.min(0.5, (now - (tickAt || now)) / 1000), now); tickAt = now;
+      tick(now);
       const idle = canShoot();
       // Show the friend's cue, smoothed between updates.
       if (remote && (shot || s.winner !== null || remote.seat !== s.turn || now - remote.at > 15000)) remote = null;
@@ -474,10 +434,9 @@ export default function PoolGame({ gameId, mode = 'local', level = 1, stake = 0 
 
     return () => {
       alive = false;
+      clearTimeout(warnTimer.current);
       if (live) sb.removeChannel(live);
       clearTimeout(timer);
-      clearTimeout(lockHintTimer.current);
-      clearTimeout(wrongTimer.current);
       cancelAnimationFrame(frame);
       observer.disconnect();
       audio?.close();
@@ -491,13 +450,13 @@ export default function PoolGame({ gameId, mode = 'local', level = 1, stake = 0 
     catch { prompt('Copy this link:', location.href); }
   };
   const online = async () => {
-    const { id } = await (await fetch('/api/games', { method: 'POST', body: JSON.stringify({ rules: read('rules', 'classic') }) })).json();
+    const { id } = await (await fetch('/api/games', { method: 'POST', body: JSON.stringify({ rules: read('rules', 'classic'), timer: read('timer', false) }) })).json();
     location.href = '/game/' + id;
   };
 
   const s = game.current;
-  const name = (p) => (vsBot ? (p ? 'Computer 🤖' : 'You') : `Player ${p + 1}`);
-  const onEightNow = s.rules === 'classic' && !s.breaking && !!s.groups && !left(s, s.groups[s.turn]);
+  const onEight = s.winner === null && s.rules === 'classic' && !s.breaking && !!s.groups && !left(s, s.groups[s.turn]) && !(vsBot && s.turn === 1);
+  const name = (p) => (net.names ? net.names[p] : vsBot ? (p ? 'Computer 🤖' : 'You') : `Player ${p + 1}`);
   potOrder.current = potOrder.current.filter((id) => s.balls[id].out);
   for (const b of s.balls) if (b.id && b.out && !potOrder.current.includes(b.id)) potOrder.current.push(b.id);
   return (
@@ -505,16 +464,15 @@ export default function PoolGame({ gameId, mode = 'local', level = 1, stake = 0 
       <header>
         <div className="mid">
           <span aria-label={`Player ${s.turn + 1}'s turn`}>{s.turn === 0 ? '◀' : '▶'}</span>
-          <Clock key={round} stopped={paused || !!over || s.winner !== null || (!!gameId && net.joined < 2)} />
-          {!gameId && <button aria-label="Pause" onClick={() => setPaused(true)}>⏸</button>}
+                    {!gameId && <button aria-label="Pause" onClick={() => setPaused(true)}>⏸</button>}
         </div>
         {[0, 1].map((p) => {
           const potted = s.groups ? s.balls.filter((b) => !b.out && b.id && b.id !== 8 && (b.id > 8) === !!s.groups[p]) : [];
           return (
             <div key={p} className={`player ${s.turn === p ? 'on' : ''}`}>
               <b>{name(p)}{net.seat === p ? ' (you)' : ''} {s.groups ? (s.groups[p] ? '· Stripes' : '· Solids') : ''}{s.groups && !left(s, s.groups[p]) ? ' · 8-ball!' : ''}</b>
-              <span className={`avatar ${s.turn === p && clock.left <= 5 ? 'urgent' : ''}`} style={s.turn === p ? { '--f': clock.left / clock.total, '--c': clock.left <= 5 ? '#ff3b30' : clock.left <= clock.total / 2 ? '#facc15' : '#4ade80' } : undefined}>
-                <i>{vsBot && p ? '🤖' : '🎱'}</i>{s.turn === p && <b>{clock.left}</b>}
+              <span className={`avatar ${s.timer && s.turn === p && secs <= 5 ? 'urgent' : ''}`} style={s.timer && s.turn === p ? { '--f': secs / turnLimit(s), '--c': secs <= 5 ? '#ff3b30' : secs <= 15 ? '#facc15' : '#4ade80' } : undefined}>
+                <i>{vsBot && p ? '🤖' : '🎱'}</i>{s.timer && s.turn === p && <b>{secs}</b>}
               </span>
               <div className="tray">
                 {Array.from({ length: 7 }, (_, i) => (
@@ -530,10 +488,10 @@ export default function PoolGame({ gameId, mode = 'local', level = 1, stake = 0 
         <Rail ids={potOrder.current} />
         {mode === 'table' && <p className="potline">{(TABLES[stake] || TABLES[0]).name} · Pot 🪙 {(TABLES[stake] || TABLES[0]).prize.toLocaleString()}</p>}
         <Shout shout={shout} />
+        {warning && <p className="tip lock" style={{ background: '#b91c1c', color: '#fff' }}>{warning}</p>}
+        {onEight && !warning && <p className="tip lock">🎯 On the 8! Tap a pocket to call it, or just shoot</p>}
         {hint && <p className="tip">Drag to aim, then drag the power bar and let go</p>}
-        {lockHint && <p className="tip lock">🔒 Aim locked. Drag power to shoot.</p>}
-        {wrongAim && <p className="tip wrong">{wrongAim}</p>}
-        {onEightNow && !wrongAim && <p className="tip lock">🎯 8-ball! Tap a pocket or just shoot</p>}
+        {lockTip && <p className="tip lock">🔒 Aim locked. Drag power to shoot.</p>}
       </div>
       {gameId && net.joined === 2 && <Chat messages={chat} seat={net.seat} onSend={(t) => sendRef.current(t)} />}
       <footer>

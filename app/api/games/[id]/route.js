@@ -1,7 +1,7 @@
 import { getRoom, saveRoom } from '../../../../lib/rooms';
 import { strike, step, finish, fits, skipTurn, turnLimit } from '../../../../lib/sim';
 
-const view = (room, extra) => Response.json({ state: room.state, version: room.version, last: room.last, chat: room.chat || [], joined: room.players.length, ...extra });
+const view = (room, extra) => Response.json({ state: room.state, version: room.version, last: room.last, chat: room.chat || [], joined: room.players.length, names: room.names, ...extra });
 const fail = (status, error) => Response.json({ error }, { status });
 
 export async function GET(_, { params }) {
@@ -39,7 +39,7 @@ function apply(room, { token, shot, text, timeout }) {
     // Your own clock may expire on time; the other player gets to report it 10s later.
     const s = room.state;
     const late = (Date.now() - (room.turnAt || Date.now())) / 1000 - turnLimit(s);
-    const skip = seat >= 0 && room.players.length === 2 && s.winner === null && late >= (s.turn === seat ? -1 : 10);
+    const skip = s.timer && seat >= 0 && room.players.length === 2 && s.winner === null && late >= (s.turn === seat ? -1 : 10);
     if (skip) { skipTurn(s); room.turnAt = Date.now(); room.last = null; room.version++; }
     return { response: () => view(room), changed: skip };
   }

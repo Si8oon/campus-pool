@@ -134,7 +134,7 @@ export default function Lobby() {
   const friend = async () => {
     setBusy(true);
     try {
-      const { id } = await (await fetch('/api/games', { method: 'POST', body: JSON.stringify({ rules }) })).json();
+      const { id } = await (await fetch('/api/games', { method: 'POST', body: JSON.stringify({ rules, timer: read('timer', false) }) })).json();
       sessionStorage.setItem('host-' + id, 1);
       location.href = '/game/' + id;
     } catch {

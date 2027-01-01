@@ -56,6 +56,10 @@ export default function Hub({ friend, busy, error }) {
             <button className="orb o4" onClick={() => setView('cues')} style={{ '--c': '#15803d' }}><i>6</i><b>Shop &amp; Cues</b></button>
             <button className="orb o5" onClick={() => setView('board')} style={{ '--c': '#f2b705' }}><i>1</i><b>Leaders</b></button>
           </nav>
+          <button className="chip" aria-pressed={read('timer', false)} onClick={() => { write('timer', !read('timer', false)); refresh(); }}>
+            ⏱️ 30s turn timer: {read('timer', false) ? 'ON' : 'OFF'}
+          </button>
+          <Link className="go blue" href="/league">🏆 League<small>You and your friends, one table</small></Link>
           <div className="boxes">
             {BOXES.map((b) => {
               const wait = Math.max(0, (boxes[b.name] || 0) + b.hours * 36e5 - now);
