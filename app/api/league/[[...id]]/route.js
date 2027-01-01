@@ -25,11 +25,28 @@ async function settle(league) {
 
 function view(id, league, me, extra) {
   const names = league.players.map((p) => p.name);
+  const done = league.fixtures.every((f) => f.winner !== null);
   return Response.json({
-    id, name: league.name, me, startedAt: league.startedAt, deadline: league.startedAt && league.startedAt + DEADLINE,
-    players: league.players.map((p) => ({ name: p.name, joined: !!p.token, resetAt: p.resetAt, invite: me === 0 && !p.token ? p.key : undefined })),
-    fixtures: league.fixtures.map(({ a, b, winner, game }) => ({ a, b, winner, started: !!game })),
-    table: standings(names, league.fixtures), ...extra,
+    id,
+    name: league.name,
+    me,
+    startedAt: league.startedAt,
+    deadline: league.startedAt && league.startedAt + DEADLINE,
+    done,
+    players: league.players.map((p) => ({
+      name: p.name,
+      joined: !!p.token,
+      resetAt: p.resetAt,
+      invite: me === 0 && !p.token ? p.key : undefined,
+    })),
+    fixtures: league.fixtures.map(({ a, b, winner, game }) => ({
+      a,
+      b,
+      winner,
+      started: !!game,
+    })),
+    table: standings(names, league.fixtures),
+    ...extra,
   });
 }
 
@@ -39,11 +56,25 @@ export async function POST(request, { params }) {
 
   if (!id) {
     const names = (Array.isArray(body.names) ? body.names : []).map((n) => String(n).trim().slice(0, 16));
-    if (names.length < 3 || names.length > 8 || names.some((n) => !n) || new Set(names.map((n) => n.toLowerCase())).size !== names.length)
+    if (
+      names.length < 3 ||
+      names.length > 8 ||
+      names.some((n) => !n) ||
+      new Set(names.map((n) => n.toLowerCase())).size !== names.length
+    )
       return fail(400, 'Enter 3 to 8 different nicknames');
-    const token = randomUUID(), newId = short();
+
+    const token = randomUUID(),
+      newId = short();
     const players = names.map((name, i) => ({ name, token: i ? null : token, key: i ? short() : null }));
-    await createLeague(newId, { name: String(body.name || 'Campus League').trim().slice(0, 30), players, fixtures: fixturesFor(names.length), startedAt: null });
+
+    await createLeague(newId, {
+      name: String(body.name || 'Campus League').trim().slice(0, 30),
+      players,
+      fixtures: fixturesFor(names.length),
+      startedAt: null,
+    });
+
     return Response.json({ id: newId, token });
   }
 
@@ -52,16 +83,26 @@ export async function POST(request, { params }) {
     if (!row) return fail(404, 'League not found');
     const league = row.data;
     let me = body.token ? league.players.findIndex((p) => p.token === body.token) : -1;
-    let changed = await settle(league), extra = {};
+    let changed = await settle(league),
+      extra = {};
+
+    if (body.action === 'view') {
+      if (me < 0) return fail(403, 'Open your own invite link to see this league');
+      if (changed && !(await saveLeague(id, league, row.rev))) continue;
+      return view(id, league, me, extra);
+    }
 
     if (body.action === 'peek' || body.action === 'claim') {
       const slot = league.players.findIndex((p) => p.key && p.key === body.key);
       if (slot < 0) return fail(403, 'This invite has already been used or replaced');
       if (body.action === 'peek') return Response.json({ invitee: league.players[slot].name, name: league.name });
+
       const token = randomUUID();
       Object.assign(league.players[slot], { token, key: null });
       if (league.players.every((p) => p.token)) league.startedAt ||= Date.now();
-      me = slot; changed = true; extra = { token };
+      me = slot;
+      changed = true;
+      extra = { token };
     } else if (me < 0) {
       return fail(403, 'Open your own invite link to see this league');
     } else if (body.action === 'reset') {
@@ -71,18 +112,40 @@ export async function POST(request, { params }) {
       changed = true;
     } else if (body.action === 'play') {
       const f = league.fixtures[body.index];
-      if (!league.startedAt || !f || (f.a !== me && f.b !== me) || f.winner !== null) return fail(403, 'You cannot play that match now');
+      if (!league.startedAt || !f || (f.a !== me && f.b !== me) || f.winner !== null)
+        return fail(403, 'You cannot play that match now');
+
       if (!f.game) {
-        f.game = { id: short(), seats: [randomUUID(), randomUUID()] };
+        // Shuffle who breaks first so host doesn't always start
+        const aStarts = Math.random() < 0.5;
+        const first = aStarts ? f.a : f.b;
+        const second = aStarts ? f.b : f.a;
+        const seat0 = randomUUID(),
+          seat1 = randomUUID();
+
         const state = newGame('classic');
         state.timer = false;
-        await createRoom(f.game.id, { state, players: f.game.seats, names: [league.players[f.a].name, league.players[f.b].name], version: 0, last: null });
+        state.turn = 0; // seat 0 is always the starter
+
+        f.game = { id: short(), seats: [seat0, seat1], first, second };
+
+        await createRoom(f.game.id, {
+          state,
+          players: [seat0, seat1],
+          names: [league.players[first].name, league.players[second].name],
+          version: 0,
+          last: null,
+        });
+
         changed = true;
       }
-      extra = { game: f.game.id, seatToken: f.game.seats[f.a === me ? 0 : 1] };
+
+      const seatIndex = f.game.first === me ? 0 : 1;
+      extra = { game: f.game.id, seatToken: f.game.seats[seatIndex] };
     }
 
     if (!changed || (await saveLeague(id, league, row.rev))) return view(id, league, me, extra);
   }
+
   return fail(409, 'Busy, try again');
 }
