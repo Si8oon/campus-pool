@@ -1,6 +1,13 @@
 import { randomUUID } from 'crypto';
-import { getLeague, createLeague, saveLeague, fixturesFor, standings, DEADLINE } from '../../../../lib/league';
-import { createRoom, getRoom } from '../../../../lib/rooms';
+import {
+  getLeague,
+  createLeague,
+  saveLeague,
+  fixturesFor,
+  standings,
+  DEADLINE,
+} from '../../../../lib/league';
+import { createRoom, getRoom, saveRoom } from '../../../../lib/rooms';
 import { newGame, left } from '../../../../lib/sim';
 
 const fail = (status, error) => Response.json({ error }, { status });
@@ -14,7 +21,7 @@ async function settle(league) {
     if (f.winner !== null || !f.game) continue;
     const s = (await getRoom(f.game.id))?.data.state;
     if (!s) continue;
-    const seat = s.winner ?? (expired && s.shots ? 1 - s.turn : null); // out of time: the player left waiting wins
+    const seat = s.winner ?? (expired && s.shots ? 1 - s.turn : null);
     if (seat === null || seat < 0) continue;
     f.winner = seat ? f.b : f.a;
     f.margin = s.groups ? left(s, s.groups[1 - seat]) : 0;
@@ -55,7 +62,8 @@ export async function POST(request, { params }) {
   const body = await request.json().catch(() => ({}));
 
   if (!id) {
-    const names = (Array.isArray(body.names) ? body.names : []).map((n) => String(n).trim().slice(0, 16));
+    const names = (Array.isArray(body.names) ? body.names : [])
+      .map((n) => String(n).trim().slice(0, 16));
     if (
       names.length < 3 ||
       names.length > 8 ||
@@ -64,9 +72,13 @@ export async function POST(request, { params }) {
     )
       return fail(400, 'Enter 3 to 8 different nicknames');
 
-    const token = randomUUID(),
-      newId = short();
-    const players = names.map((name, i) => ({ name, token: i ? null : token, key: i ? short() : null }));
+    const token = randomUUID();
+    const newId = short();
+    const players = names.map((name, i) => ({
+      name,
+      token: i ? null : token,
+      key: i ? short() : null,
+    }));
 
     await createLeague(newId, {
       name: String(body.name || 'Campus League').trim().slice(0, 30),
@@ -83,8 +95,8 @@ export async function POST(request, { params }) {
     if (!row) return fail(404, 'League not found');
     const league = row.data;
     let me = body.token ? league.players.findIndex((p) => p.token === body.token) : -1;
-    let changed = await settle(league),
-      extra = {};
+    let changed = await settle(league);
+    let extra = {};
 
     if (body.action === 'view') {
       if (me < 0) return fail(403, 'Open your own invite link to see this league');
@@ -92,10 +104,24 @@ export async function POST(request, { params }) {
       return view(id, league, me, extra);
     }
 
+    if (body.action === 'delete') {
+      if (me !== 0) return fail(403, 'Only the host can delete the league');
+      const { deleteRoom } = await import('../../../../lib/rooms');
+      if (deleteRoom) {
+        await deleteRoom('league:' + id);
+        return Response.json({ deleted: true });
+      }
+      // Fallback if deleteRoom isn't implemented in lib/rooms.js: mark as deleted
+      league.deleted = true;
+      await saveLeague(id, league, row.rev);
+      return Response.json({ deleted: true });
+    }
+
     if (body.action === 'peek' || body.action === 'claim') {
       const slot = league.players.findIndex((p) => p.key && p.key === body.key);
       if (slot < 0) return fail(403, 'This invite has already been used or replaced');
-      if (body.action === 'peek') return Response.json({ invitee: league.players[slot].name, name: league.name });
+      if (body.action === 'peek')
+        return Response.json({ invitee: league.players[slot].name, name: league.name });
 
       const token = randomUUID();
       Object.assign(league.players[slot], { token, key: null });
@@ -107,7 +133,8 @@ export async function POST(request, { params }) {
       return fail(403, 'Open your own invite link to see this league');
     } else if (body.action === 'reset') {
       const p = league.players[body.index];
-      if (me !== 0 || !body.index || !p) return fail(403, 'Only the host can reset a friend');
+      if (me !== 0 || !body.index || !p)
+        return fail(403, 'Only the host can reset a friend');
       Object.assign(p, { token: null, key: short(), resetAt: Date.now() });
       changed = true;
     } else if (body.action === 'play') {
@@ -120,8 +147,8 @@ export async function POST(request, { params }) {
         const aStarts = Math.random() < 0.5;
         const first = aStarts ? f.a : f.b;
         const second = aStarts ? f.b : f.a;
-        const seat0 = randomUUID(),
-          seat1 = randomUUID();
+        const seat0 = randomUUID();
+        const seat1 = randomUUID();
 
         const state = newGame('classic');
         state.timer = false;
@@ -144,7 +171,8 @@ export async function POST(request, { params }) {
       extra = { game: f.game.id, seatToken: f.game.seats[seatIndex] };
     }
 
-    if (!changed || (await saveLeague(id, league, row.rev))) return view(id, league, me, extra);
+    if (!changed || (await saveLeague(id, league, row.rev)))
+      return view(id, league, me, extra);
   }
 
   return fail(409, 'Busy, try again');

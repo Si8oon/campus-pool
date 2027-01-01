@@ -4,7 +4,10 @@ import Link from 'next/link';
 import { read, write } from '../lib/coins';
 
 const post = (id, body) =>
-  fetch('/api/league' + (id ? '/' + id : ''), { method: 'POST', body: JSON.stringify(body) })
+  fetch('/api/league' + (id ? '/' + id : ''), {
+    method: 'POST',
+    body: JSON.stringify(body),
+  })
     .then((r) => r.json())
     .catch(() => ({ error: 'Connection problem. Try again.' }));
 
@@ -24,7 +27,8 @@ export default function League({ id, invite }) {
     return d;
   };
 
-  const load = () => post(id, { action: 'view', token: read('league-' + id, null) }).then(apply);
+  const load = () =>
+    post(id, { action: 'view', token: read('league-' + id, null) }).then(apply);
 
   useEffect(() => {
     if (!id) return setMine(read('leagues', []));
@@ -39,7 +43,26 @@ export default function League({ id, invite }) {
 
   const remember = (leagueId, token, name) => {
     write('league-' + leagueId, token);
-    write('leagues', [{ id: leagueId, name }, ...read('leagues', []).filter((l) => l.id !== leagueId)]);
+    write('leagues', [
+      { id: leagueId, name },
+      ...read('leagues', []).filter((l) => l.id !== leagueId),
+    ]);
+  };
+
+  const removeSaved = (leagueId, e) => {
+    e?.preventDefault();
+    e?.stopPropagation();
+    if (!confirm('Delete this league from your list?')) return;
+    write('leagues', read('leagues', []).filter((l) => l.id !== leagueId));
+    try { localStorage.removeItem('league-' + leagueId); } catch {}
+    setMine(read('leagues', []));
+  };
+
+  const deleteCurrent = async () => {
+    if (!confirm('Delete this league permanently for everyone?')) return;
+    await post(id, { action: 'delete', token: read('league-' + id, null) });
+    removeSaved(id);
+    location.href = '/league';
   };
 
   const create = async () => {
@@ -63,7 +86,8 @@ export default function League({ id, invite }) {
     location.href = '/game/' + d.game;
   };
 
-  const share = (text) => window.open('https://wa.me/?text=' + encodeURIComponent(text), '_blank');
+  const share = (text) =>
+    window.open('https://wa.me/?text=' + encodeURIComponent(text), '_blank');
 
   if (!id) {
     return (
@@ -99,14 +123,23 @@ export default function League({ id, invite }) {
             maxLength={16}
             placeholder={i ? `Friend ${i} nickname` : 'Your nickname'}
             value={n}
-            onChange={(e) => setNames(names.map((x, j) => (j === i ? e.target.value : x)))}
+            onChange={(e) =>
+              setNames(names.map((x, j) => (j === i ? e.target.value : x)))
+            }
           />
         ))}
         <button onClick={create}>Create league</button>
         <p role="alert">{error}</p>
+
         {mine.map((l) => (
-          <p key={l.id}>
+          <p key={l.id} className="row" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
             <Link href={'/league/' + l.id}>{l.name} →</Link>
+            <button
+              onClick={(e) => removeSaved(l.id, e)}
+              style={{ background: '#555', padding: '6px 10px', fontSize: 12 }}
+            >
+              Delete
+            </button>
           </p>
         ))}
       </article>
@@ -157,14 +190,22 @@ export default function League({ id, invite }) {
         <section className="league-done">
           <h2>🏆 League Complete — Champion: {data.table[0].name}</h2>
           <p>Every match in both rounds has been played. This league is now closed.</p>
-          <button onClick={() => share(`${data.table[0].name} won ${data.name} on Campus Pool 🏆`)}>
+          <button
+            onClick={() =>
+              share(`${data.table[0].name} won ${data.name} on Campus Pool 🏆`)
+            }
+          >
             Share champion
           </button>
         </section>
       ) : (
         <>
-          {!data.startedAt && <p>Waiting for everyone to join. Matches open when the list is full.</p>}
-          {data.startedAt && <p>Play by {new Date(data.deadline).toLocaleDateString()}.</p>}
+          {!data.startedAt && (
+            <p>Waiting for everyone to join. Matches open when the list is full.</p>
+          )}
+          {data.startedAt && (
+            <p>Play by {new Date(data.deadline).toLocaleDateString()}.</p>
+          )}
         </>
       )}
 
@@ -196,7 +237,9 @@ export default function League({ id, invite }) {
         <p key={i} className="row">
           <span>
             {p.joined ? '✅' : '⏳'} {p.name}
-            {p.resetAt ? ` (link reset ${new Date(p.resetAt).toLocaleDateString()})` : ''}
+            {p.resetAt
+              ? ` (link reset ${new Date(p.resetAt).toLocaleDateString()})`
+              : ''}
           </span>
           {!done && p.invite && (
             <button
@@ -213,7 +256,11 @@ export default function League({ id, invite }) {
             <button
               onClick={() =>
                 confirm(`Reset ${p.name}'s link?`) &&
-                post(id, { action: 'reset', index: i, token: read('league-' + id, null) }).then(apply)
+                post(id, {
+                  action: 'reset',
+                  index: i,
+                  token: read('league-' + id, null),
+                }).then(apply)
               }
             >
               Reset
@@ -227,9 +274,19 @@ export default function League({ id, invite }) {
           <h2>Round 1</h2>
           {data.fixtures.slice(0, half).map((f, j) => renderFixture(f, j))}
           <h2>Round 2</h2>
-          {data.fixtures.slice(half).map((f, j) => renderFixture(f, half + j))}
+          {data.fixtures.slice(half).map((f, j) => renderFixture(f, j + half))}
         </>
       )}
+
+      <p style={{ marginTop: 24 }}>
+        <button
+          onClick={deleteCurrent}
+          style={{ background: '#444', padding: '8px 14px', fontSize: 13 }}
+        >
+          🗑️ Delete league
+        </button>
+      </p>
+
       <p role="alert">{error}</p>
     </article>
   );
