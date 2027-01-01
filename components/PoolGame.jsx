@@ -293,7 +293,22 @@ export default function PoolGame({ gameId, mode = 'local', level = 1, stake = 0 
       pull = 0; setPower(0);
     };
     function shoot() {
-      if (needCall() && call8 === null) { s.msg = 'Tap a pocket to call the 8-ball first.'; return redraw((n) => n + 1); }
+      if (needCall() && call8 === null) {
+        if (gameId) {
+          s.msg = 'Tap a pocket to call the 8-ball first.';
+          return redraw((n) => n + 1);
+        }
+        // Solo/bot: auto-call the pocket closest to the aim line so it never blocks the shot
+        const c = s.balls[0], dx = Math.cos(angle), dz = Math.sin(angle);
+        let best = 0, bestScore = -Infinity;
+        POCKETS.forEach((p, i) => {
+          const dist = Math.hypot(p.x - c.x, p.y - c.y);
+          const dot = ((p.x - c.x) * dx + (p.y - c.y) * dz) / (dist || 1);
+          const score = dot - dist * 0.002;
+          if (score > bestScore) { bestScore = score; best = i; }
+        });
+        call8 = best;
+      }
       sound(300, pull);
       setLock(false); setHint(false);
       if (gameId) {
@@ -482,6 +497,7 @@ export default function PoolGame({ gameId, mode = 'local', level = 1, stake = 0 
 
   const s = game.current;
   const name = (p) => (vsBot ? (p ? 'Computer 🤖' : 'You') : `Player ${p + 1}`);
+  const onEightNow = s.rules === 'classic' && !s.breaking && !!s.groups && !left(s, s.groups[s.turn]);
   potOrder.current = potOrder.current.filter((id) => s.balls[id].out);
   for (const b of s.balls) if (b.id && b.out && !potOrder.current.includes(b.id)) potOrder.current.push(b.id);
   return (
@@ -517,6 +533,7 @@ export default function PoolGame({ gameId, mode = 'local', level = 1, stake = 0 
         {hint && <p className="tip">Drag to aim, then drag the power bar and let go</p>}
         {lockHint && <p className="tip lock">🔒 Aim locked. Drag power to shoot.</p>}
         {wrongAim && <p className="tip wrong">{wrongAim}</p>}
+        {onEightNow && !wrongAim && <p className="tip lock">🎯 8-ball! Tap a pocket or just shoot</p>}
       </div>
       {gameId && net.joined === 2 && <Chat messages={chat} seat={net.seat} onSend={(t) => sendRef.current(t)} />}
       <footer>
