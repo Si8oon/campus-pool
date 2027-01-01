@@ -2,11 +2,12 @@
 import { useEffect, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { createClient } from '@supabase/supabase-js';
-import { R, W, H, DT, newGame, strike, step, finish, fits, left, POCKETS } from '../lib/sim';
+import { R, W, H, DT, newGame, strike, step, finish, fits, left, POCKETS, skipTurn, turnLimit } from '../lib/sim';
 import { createScene, COLORS } from '../lib/scene';
 import { Shout, Rail, Chat } from './Extras';
+import { TABLES } from '../lib/tables';
 import { botShot } from '../lib/bot';
-import { addCoins, getCoins, record, read } from '../lib/coins';
+import { addCoins, getCoins, record, read, getStats } from '../lib/coins';
 
 function Clock({ stopped }) {
   const [secs, setSecs] = useState(0);
@@ -18,8 +19,8 @@ function Clock({ stopped }) {
   return <time>{Math.floor(secs / 60)}:{String(secs % 60).padStart(2, '0')}</time>;
 }
 
-export default function PoolGame({ gameId, mode = 'local', level = 1 }) {
-  const vsBot = !gameId && (mode === 'bot' || mode === 'cup');
+export default function PoolGame({ gameId, mode = 'local', level = 1, stake = 0 }) {
+  const vsBot = !gameId && (mode === 'bot' || mode === 'cup' || mode === 'table');
   const [over, setOver] = useState(null);
   const [shout, setShout] = useState(null);
   const [paused, setPaused] = useState(false);
@@ -40,18 +41,29 @@ export default function PoolGame({ gameId, mode = 'local', level = 1 }) {
   const [round, setRound] = useState(0);
   const [, redraw] = useState(0);
   const [power, setPower] = useState(0);
+  const [clock, setClock] = useState({ left: 30, total: 30 });
+  const [locked, setLocked] = useState(false);
+  const [hint, setHint] = useState(true);
+  const powerRef = useRef(null);
+  const [spin, setSpin] = useState({ x: 0, y: 0 });
+  const [spinOpen, setSpinOpen] = useState(false);
+  const spinRef = useRef({ x: 0, y: 0 });
+  const nudge = useRef(() => {});
+  const wheel = useRef(null);
   const game = useRef(null);
   if (!game.current) game.current = newGame();
 
   useEffect(() => {
-    const s = (game.current = newGame(mode === 'cup' ? 'arcade' : read('rules', 'classic')));
+    const s = (game.current = newGame(mode === 'cup' ? 'arcade' : mode === 'table' ? 'classic' : read('rules', 'classic')));
     redraw((n) => n + 1);
     setOver(null);
     setShout(null);
     potOrder.current = [];
     const cupRound = mode === 'cup' ? Number(sessionStorage.getItem('cup')) : 0;
     if (mode === 'cup' && !cupRound) { location.href = '/'; return; }
-    const skill = cupRound || level;
+    const table = mode === 'table' ? TABLES[stake] || TABLES[0] : null;
+    if (table && sessionStorage.getItem('stake') === null) { location.href = '/'; return; } // entry not paid
+    const skill = table ? table.level : cupRound || level;
     let plan = null, streak = 0;
     const el = mount.current;
     const view = createScene(el);
@@ -71,7 +83,7 @@ export default function PoolGame({ gameId, mode = 'local', level = 1 }) {
       if (shot || data.version < version) return;
       if (data.version === version + 1 && data.last) { // replay the other side's shot
         s.balls = structuredClone(data.last.before);
-        shot = strike(s, data.last.angle, data.last.power, data.last.call);
+        shot = strike(s, data.last.angle, data.last.power, data.last.call, data.last.spin);
         angle = data.last.angle;
         result = data.state;
       } else if (data.version > version || !drag) {
@@ -94,6 +106,7 @@ export default function PoolGame({ gameId, mode = 'local', level = 1 }) {
       if (!busy && !(s.hand && seat === s.turn && data.version === version && data.joined === joined)) receive(data);
       if (alive) timer = setTimeout(poll, 1000);
     };
+    let tellNow = () => {}, tickAt = 0;
     let shot = null, drag = null, angle = 0, pull = 0, audio, lastSound = 0;
     const sound = (freq, strength) => {
       const t = audio?.currentTime;
@@ -150,8 +163,9 @@ export default function PoolGame({ gameId, mode = 'local', level = 1 }) {
         if (gameId) {
           busy = true;
           const c = s.balls[0];
-          call({ token, shot: { angle, power: pull, x: c.x, y: c.y, call: call8 } }).then((data) => { busy = false; receive(data); live?.send({ type: 'broadcast', event: 'moved', payload: {} }); });
-        } else shot = strike(s, angle, pull, call8);
+          call({ token, shot: { angle, power: pull, x: c.x, y: c.y, call: call8, spin: spinRef.current } }).then((data) => { busy = false; receive(data); live?.send({ type: 'broadcast', event: 'moved', payload: {} }); });
+        } else shot = strike(s, angle, pull, call8, spinRef.current);
+      spinRef.current = { x: 0, y: 0 }; setSpin(spinRef.current);
       }
       drag = null; pull = 0; setPower(0);
     };
@@ -175,6 +189,7 @@ export default function PoolGame({ gameId, mode = 'local', level = 1 }) {
         const c = s.balls[0];
         live.send({ type: 'broadcast', event: 'aim', payload: { seat, angle, pull, x: c.x, y: c.y, active: !!drag } });
       };
+      tellNow = tell;
       for (const name of ['onpointerdown', 'onpointermove', 'onpointerup', 'onpointercancel']) {
         const handle = el[name];
         el[name] = (e) => {
@@ -183,6 +198,56 @@ export default function PoolGame({ gameId, mode = 'local', level = 1 }) {
           if (drag || was) tell(name !== 'onpointermove');
         };
       }
+    }
+
+    // Aim first (drag on the table), then pull the power bar and release.
+    let lock = false, pullStart = null, left_ = turnLimit(s), turnKey = '', reported = '', shownAt = 0;
+    const meter = powerRef.current;
+    const setLock = (v) => { lock = v; setLocked(v); };
+    const around = (p) => Math.atan2(p.z - s.balls[0].y, p.x - s.balls[0].x);
+    const tableDown = el.onpointerdown, tableMove = el.onpointermove, tableUp = el.onpointerup;
+    let aimDrag = null;
+    el.onpointerdown = (e) => {
+      tableDown(e); // keeps pocket calling and ball-in-hand
+      if (!drag || drag.move) return;
+      aimDrag = { last: around(drag.start), from: drag.start, moved: false };
+    };
+    el.onpointermove = (e) => {
+      if (!drag) return;
+      if (drag.move) return tableMove(e);
+      if (!aimDrag) return;
+      const p = point(e), a = around(p), d = Math.atan2(Math.sin(a - aimDrag.last), Math.cos(a - aimDrag.last));
+      const speed = Math.hypot(p.x - aimDrag.from.x, p.z - aimDrag.from.z);
+      if (!aimDrag.moved && speed < 1.5) return;
+      angle += d * (speed < 2.5 ? 0.25 : speed < 6 ? 0.6 : 1); // slow drag = fine aim
+      aimDrag = { last: a, from: p, moved: true };
+      setLock(false);
+    };
+    el.onpointerup = (e) => {
+      if (drag?.move) return tableUp(e);
+      if (aimDrag && drag) {
+        if (!aimDrag.moved) angle = around(point(e)); // a tap aims straight at that spot
+        setLock(true);
+      }
+      drag = null; aimDrag = null;
+    };
+    el.onpointercancel = () => { drag = null; aimDrag = null; };
+    const pullTo = (e) => { pull = Math.max(0, Math.min(1, (e.clientX - pullStart) / (meter.clientWidth * 0.8))); setPower(pull); };
+    const release = (fire) => {
+      if (pullStart === null) return;
+      pullStart = null;
+      if (fire && pull > 0.04 && canShoot()) shoot();
+      pull = 0; setPower(0);
+    };
+    function shoot() {
+      if (needCall() && call8 === null) { s.msg = 'Tap a pocket to call the 8-ball first.'; return redraw((n) => n + 1); }
+      sound(300, pull);
+      setLock(false); setHint(false);
+      if (gameId) {
+        busy = true;
+        const c = s.balls[0];
+        call({ token, shot: { angle, power: pull, x: c.x, y: c.y, call: call8 } }).then((data) => { busy = false; receive(data); live?.send({ type: 'broadcast', event: 'moved', payload: {} }); });
+      } else shot = strike(s, angle, pull, call8);
     }
 
     const axis = new THREE.Vector3();
@@ -219,7 +284,7 @@ export default function PoolGame({ gameId, mode = 'local', level = 1 }) {
     const jingle = (notes) => notes.forEach((f, i) => setTimeout(() => sound(f, 1), i * 140));
     function reward(shooter, sunk) {
       call8 = null;
-      if (mode === 'local' && !gameId) { if (s.winner !== null) setOver({ title: s.msg }); return; }
+      if (mode === 'local' && !gameId) { if (s.winner !== null) setOver({ won, draw, reason: s.reason, title: s.msg }); return; }
       const me = gameId ? seat : 0;
       if (vsBot && shooter === 1 && s.turn === 1 && s.winner === null) s.msg = 'Computer potted, so it shoots again';
       let bonus = 0;
@@ -236,11 +301,41 @@ export default function PoolGame({ gameId, mode = 'local', level = 1 }) {
         else if (draw) next = 'Replay round';
         else { sessionStorage.removeItem('cup'); next = null; if (won) prize += 300; }
       }
-      if (classic) prize = 0; // classic is pure pool: no coins
+      if (table) { prize = won ? table.prize : draw ? table.entry : 0; sessionStorage.removeItem('stake'); }
+      else if (classic) prize = 0; // classic is pure pool: no coins
       pay(prize);
       record(won ? 'wins' : draw ? 'draws' : 'losses');
       jingle(won ? [523, 659, 784, 1046] : draw ? [440, 440] : [392, 330, 262]);
       setOver({ title: draw ? 'DRAW 🤝' : won ? (cupRound === 3 ? 'CHAMPION 🏆' : 'YOU WIN 🎉') : 'YOU LOSE 😬', prize, next: gameId ? null : next });
+    }
+
+    meter.onpointerdown = (e) => { if (!canShoot()) return; audio ||= new AudioContext(); meter.setPointerCapture(e.pointerId); pullStart = e.clientX; };
+    meter.onpointermove = (e) => { if (pullStart === null) return; pullTo(e); drag = { pulling: true }; tellNow(); drag = null; };
+    meter.onpointerup = () => { release(true); tellNow(true); };
+    meter.onpointercancel = () => release(false);
+
+    nudge.current = (d) => {
+      if (!canShoot()) return;
+      angle += d; setLock(true); setHint(false);
+      drag = { fine: true }; tellNow(); drag = null;
+    };
+    function tick(dt, now) {
+      const key = `${s.turn}:${s.shots || 0}:${s.skips || 0}`;
+      const waiting = !!gameId && joined < 2;
+      if (key !== turnKey || shot || waiting) {
+        if (key !== turnKey) { setLock(false); pullStart = null; }
+        turnKey = key; left_ = turnLimit(s);
+      } else if (s.winner === null && !pausedRef.current) left_ -= dt;
+      if (left_ <= 0 && !shot && !busy && s.winner === null) {
+        if (!gameId) {
+          skipTurn(s); plan = null; drag = null; aimDrag = null; call8 = null; pull = 0; setPower(0);
+          setShout({ text: "TIME'S UP! TURN SKIPPED", key: Date.now() }); redraw((n) => n + 1);
+        } else if (reported !== key && (seat === s.turn || left_ < -10.5)) {
+          reported = key; drag = null; aimDrag = null; pull = 0; setPower(0);
+          call({ token, timeout: true }).then((data) => { receive(data); if (data.state?.msg.startsWith("Time's")) setShout({ text: "TIME'S UP! TURN SKIPPED", key: Date.now() }); else reported = ''; live?.send({ type: 'broadcast', event: 'moved', payload: {} }); });
+        }
+      }
+      if (now - shownAt > 200) { shownAt = now; setClock({ left: Math.max(0, Math.ceil(left_)), total: turnLimit(s) }); }
     }
 
     let frame, last = performance.now(), saved = 0, dropped = 0;
@@ -269,6 +364,8 @@ export default function PoolGame({ gameId, mode = 'local', level = 1 }) {
         if (d > 0.001 && d < 10) m.rotateOnWorldAxis(axis.set(dz, 0, -dx).normalize(), d / R);
         m.position.set(b.x, R, b.y);
         m.visible = !b.out;
+        view.labels[b.id].position.set(b.x, 2 * R + 0.2, b.y);
+        view.labels[b.id].visible = !b.out && b.id > 0;
       }
       if (shot && shot.potted.length !== dropped) { dropped = shot.potted.length; redraw((n) => n + 1); }
       // Computer's turn: think, swing the cue into line, draw it back, then strike.
@@ -283,6 +380,7 @@ export default function PoolGame({ gameId, mode = 'local', level = 1 }) {
           if (age > 2400) { call8 = plan.move.call ?? null; shot = strike(s, plan.move.angle, plan.move.power, call8); sound(300, plan.move.power); plan = null; pull = 0; }
         }
       }
+      tick(Math.min(0.5, (now - (tickAt || now)) / 1000), now); tickAt = now;
       const idle = canShoot();
       // Show the friend's cue, smoothed between updates.
       if (remote && (shot || s.winner !== null || remote.seat !== s.turn || now - remote.at > 15000)) remote = null;
@@ -290,9 +388,12 @@ export default function PoolGame({ gameId, mode = 'local', level = 1 }) {
         angle += Math.atan2(Math.sin(remote.angle - angle), Math.cos(remote.angle - angle)) * 0.3;
         pull += (remote.pull - pull) * 0.3;
         if (s.hand) Object.assign(s.balls[0], { x: remote.x, y: remote.y });
-      } else if (!drag && !plan) pull = 0;
+      } else if (!drag && !plan && pullStart === null) pull = 0;
       const aiming = idle || !!plan?.move || !!remote;
       view.cue.visible = view.line.visible = view.ghost.visible = aiming;
+      view.line.material.transparent = true;
+      view.line.material.opacity = lock || plan || remote ? 1 : 0.5;
+      view.line.material.color.set(lock ? 0xffe14d : 0xffffff);
       view.next.visible = false;
       if (aiming) aim();
       marker.visible = !shot && s.winner === null && needCall() && call8 !== null;
@@ -337,13 +438,16 @@ export default function PoolGame({ gameId, mode = 'local', level = 1 }) {
           {!gameId && <button aria-label="Pause" onClick={() => setPaused(true)}>⏸</button>}
         </div>
         {[0, 1].map((p) => {
-          const potted = s.groups ? s.balls.filter((b) => b.out && b.id && b.id !== 8 && (b.id > 8) === !!s.groups[p]) : [];
+          const potted = s.groups ? s.balls.filter((b) => !b.out && b.id && b.id !== 8 && (b.id > 8) === !!s.groups[p]) : [];
           return (
             <div key={p} className={`player ${s.turn === p ? 'on' : ''}`}>
               <b>{name(p)}{net.seat === p ? ' (you)' : ''} {s.groups ? (s.groups[p] ? '· Stripes' : '· Solids') : ''}{s.groups && !left(s, s.groups[p]) ? ' · 8-ball!' : ''}</b>
+              <span className={`avatar ${s.turn === p && clock.left <= 5 ? 'urgent' : ''}`} style={s.turn === p ? { '--f': clock.left / clock.total, '--c': clock.left <= 5 ? '#ff3b30' : clock.left <= clock.total / 2 ? '#facc15' : '#4ade80' } : undefined}>
+                <i>{vsBot && p ? '🤖' : '🎱'}</i>{s.turn === p && <b>{clock.left}</b>}
+              </span>
               <div className="tray">
                 {Array.from({ length: 7 }, (_, i) => (
-                  <span key={i} className="slot" style={potted[i] && { background: potted[i].id > 8 ? `linear-gradient(#fff 22%, ${COLORS[potted[i].id - 8]} 22% 78%, #fff 78%)` : COLORS[potted[i].id % 8] }}>{potted[i]?.id}</span>
+                  <span key={i} className="slot" style={potted[i] && { background: potted[i].id > 8 ? `linear-gradient(#fff 18%, ${COLORS[potted[i].id - 8]} 18% 82%, #fff 82%)` : COLORS[potted[i].id % 8] }}>{potted[i] && <em>{potted[i].id}</em>}</span>
                 ))}
               </div>
             </div>
@@ -353,21 +457,48 @@ export default function PoolGame({ gameId, mode = 'local', level = 1 }) {
       <div className="play">
         <div ref={mount} className="table" />
         <Rail ids={potOrder.current} />
+        {mode === 'table' && <p className="potline">{(TABLES[stake] || TABLES[0]).name} · Pot 🪙 {(TABLES[stake] || TABLES[0]).prize.toLocaleString()}</p>}
         <Shout shout={shout} />
+        {hint && <p className="tip">Drag to aim, then drag the power bar and let go</p>}
+        {locked && <p className="tip lock">🔒 Aim locked. Drag power to shoot.</p>}
       </div>
       {gameId && net.joined === 2 && <Chat messages={chat} seat={net.seat} onSend={(t) => sendRef.current(t)} />}
       <footer>
         <span>🪙 {coins}</span>
         <a href="/" style={{ color: '#fff' }}>Home</a>
         <p role="status">{net.error || (gameId && net.joined < 2 ? 'Waiting for your friend to join…' : s.msg.replace(/Player ([12])('s)?/g, (_, n, own) => name(n - 1) === 'You' ? (own ? 'Your' : 'You') : name(n - 1) + (own || '')))}</p>
-        <div className={`power ${power > 0.92 ? 'max' : ''}`} style={{ '--p': power }} role="meter" aria-label="Shot power" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(power * 100)}>
-          <i />
-          <b>{power > 0.92 ? '💥 MAX' : power > 0 ? `${Math.round(power * 100)}%` : 'POWER'}</b>
+        <div className="controls">
+          <div className="fine">
+            <button aria-label="Nudge aim left" onClick={() => nudge.current(-0.004)}>‹</button>
+            <div className="wheel" style={{ touchAction: 'none' }}
+              onPointerDown={(e) => { e.currentTarget.setPointerCapture(e.pointerId); wheel.current = e.clientX; }}
+              onPointerMove={(e) => { if (wheel.current === null) return; const dx = e.clientX - wheel.current; wheel.current = e.clientX; nudge.current(dx * 0.0015); e.currentTarget.style.backgroundPositionX = `${(parseFloat(e.currentTarget.style.backgroundPositionX) || 0) + dx}px`; }}
+              onPointerUp={() => { wheel.current = null; }} onPointerCancel={() => { wheel.current = null; }}>
+              <span>‹ fine aim ›</span>
+            </div>
+            <button aria-label="Nudge aim right" onClick={() => nudge.current(0.004)}>›</button>
+          </div>
+          <div className="row">
+            <button className="spin" aria-label="Set spin" aria-expanded={spinOpen} onClick={() => setSpinOpen(!spinOpen)}>
+              <i style={{ left: `${50 + spin.x * 34}%`, top: `${50 - spin.y * 34}%` }} />
+            </button>
+            <div ref={powerRef} className="pbar" style={{ '--p': power }} role="meter" aria-label="Shot power" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(power * 100)}>
+              <i />
+              <b>{power > 0 ? `${Math.round(power * 100)}%` : 'Drag → for power, let go to shoot'}</b>
+            </div>
+          </div>
+          {spinOpen && (
+            <div className="spinpad">
+              {[['Follow', 0, 1], ['Left', -1, 0], ['Center', 0, 0], ['Right', 1, 0], ['Draw', 0, -1]].map(([label, x, y]) => (
+                <button key={label} aria-pressed={spin.x === x && spin.y === y} onClick={() => { spinRef.current = { x, y }; setSpin({ x, y }); setSpinOpen(false); }}>{label}</button>
+              ))}
+            </div>
+          )}
         </div>
         {gameId ? <button onClick={invite}>Invite</button> : (
           <>
             <button onClick={online}>Play online</button>
-            {mode !== 'cup' && <button onClick={() => setRound(round + 1)}>New rack</button>}
+            {mode !== 'cup' && mode !== 'table' && <button onClick={() => setRound(round + 1)}>New rack</button>}
           </>
         )}
       </footer>
@@ -375,7 +506,7 @@ export default function PoolGame({ gameId, mode = 'local', level = 1 }) {
         <div className="overlay">
           <h2>Paused</h2>
           <button onClick={() => setPaused(false)}>Resume</button>
-          <a href="/">Home</a>
+          <a href="/">Back to Lobby</a>
         </div>
       )}
       {(over || asking) && (
@@ -388,11 +519,27 @@ export default function PoolGame({ gameId, mode = 'local', level = 1 }) {
           ) : (
             <>
               <h2>{over.title}</h2>
+              {over.won !== undefined && (
+                <div className="pair">
+                  {[0, 1].map((p) => <div key={p} className={over.draw || s.winner === p ? 'win' : 'lost'}><i>{vsBot && p ? '🤖' : '🎱'}</i><b>{name(p)}</b></div>)}
+                </div>
+              )}
+              {over.reason && <p>{over.reason}</p>}
+              {over.won && over.prize > 0 && <div className="pot fly">🪙<em>🪙</em><em>🪙</em></div>}
+              <p>Balance 🪙 {coins} · Wins toward missions: {getStats().wins}</p>
+              <button onClick={() => navigator.share?.({ text: 'Play me on Campus Pool', url: location.origin }).catch(() => {}) ?? navigator.clipboard?.writeText(location.origin)}>Share</button>
               {over.prize > 0 && <p>+{over.prize} coins</p>}
-              {over.next && <button onClick={() => setRound(round + 1)}>{over.next}</button>}
+              {over.next && <button onClick={() => {
+                if (mode === 'table') {
+                  const t = TABLES[stake] || TABLES[0];
+                  if (getCoins() < t.entry) { location.href = '/'; return; }
+                  addCoins(-t.entry); setCoins(getCoins()); sessionStorage.setItem('stake', stake);
+                }
+                setRound(round + 1);
+              }}> {over.next === 'Play again' ? 'Rematch' : over.next}</button>}
             </>
           )}
-          <a href="/">Home</a>
+          <a href="/">Back to Lobby</a>
         </div>
       )}
     </main>

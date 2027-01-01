@@ -2,6 +2,7 @@
 import { useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import * as THREE from 'three';
+import Hub from './Hub';
 import { ballTexture, THEMES } from '../lib/scene';
 import { addCoins, getCoins, getStats, rank, dailyReward, claimDaily, read, write } from '../lib/coins';
 
@@ -85,7 +86,7 @@ export default function Lobby() {
       new THREE.BufferGeometry().setAttribute('position', new THREE.Float32BufferAttribute(Array.from({ length: 1800 }, () => rand(80)), 3)),
       new THREE.PointsMaterial({ color: 0xffd76a, size: 0.18, transparent: true, blending: THREE.AdditiveBlending })
     );
-    scene.add(ring, ring2, stars);
+    scene.add(stars);
 
     const mouse = { x: 0, y: 0 };
     const move = (e) => { mouse.x = e.clientX / window.innerWidth - 0.5; mouse.y = e.clientY / window.innerHeight - 0.5; };
@@ -145,41 +146,7 @@ export default function Lobby() {
   return (
     <div className="lobby">
       <div ref={mount} className="sky" />
-      <div className="menu">
-        {me && (
-          <section className="profile">
-            <input aria-label="Your nickname" placeholder="Your nickname" maxLength={16} value={me.name}
-              onChange={(e) => { write('name', e.target.value); setMe({ ...me, name: e.target.value }); }} />
-            <span>🎖️ {rank(me.stats.wins)}</span>
-            <span>🪙 {coins}</span>
-            <button aria-label={me.mute ? 'Turn game sounds on' : 'Turn game sounds off'} onClick={() => { write('mute', !me.mute); refresh(); }}>{me.mute ? '🔇' : '🔊'}</button>
-          </section>
-        )}
-        <h1>CAMPUS<span>POOL</span></h1>
-        {me && (
-          <>
-            <p className="stats">{me.stats.wins} wins · {me.stats.losses} losses · {me.stats.draws} draws · 🔥 {me.stats.streak} in a row</p>
-            <button className="daily" disabled={!me.daily.ready} onClick={() => { claimDaily(); refresh(); }}>
-              {me.daily.ready ? `🎁 Claim ${me.daily.amount} coins · day ${me.daily.days}` : '✅ Daily reward claimed. Come back tomorrow.'}
-            </button>
-          </>
-        )}
-        {from && <p>{from}</p>}
-        {THEMES[table] && <button className="daily" style={{ background: THEMES[table][2], color: '#fff' }} onClick={nextTable}>🎱 Table: {THEMES[table][0]} (tap to change)</button>}
-        <button className="daily" onClick={() => { const next = rules === 'classic' ? 'arcade' : 'classic'; write('rules', next); setRules(next); }}>
-          {rules === 'classic' ? '🎱 Classic rules (tap for Arcade)' : '🕹️ Arcade rules: coins and combos (tap for Classic)'}
-        </button>
-        <nav className="rack">
-          <Link href="/play?mode=bot&level=1" className="tile wide" style={{ '--c': '#f2b705' }}><i>1</i><b>Beat the computer</b><small>Warm up on easy</small></Link>
-          <Link href="/play?mode=bot&level=3" className="tile" style={{ '--c': '#d62828' }}><i>2</i><b>Strict mode</b><small>It rarely misses</small></Link>
-          <button className="tile" style={{ '--c': '#1d4ed8' }} onClick={friend} disabled={busy}><i>3</i><b>{busy ? 'Setting up…' : 'Challenge a friend'}</b><small>Send a link</small></button>
-          <button className="tile" style={{ '--c': '#6d28d9' }} onClick={cup}><i>4</i><b>Campus Cup</b><small>50 coins in, 300 bonus</small></button>
-          <Link href="/play?mode=local" className="tile" style={{ '--c': '#15803d' }}><i>5</i><b>Pass and play</b><small>2 players, 1 device</small></Link>
-          <Link href="/race" className="tile" style={{ '--c': '#f97316' }}><i>6</i><b>Campus Race</b><small>3 worlds, coins and hazards</small></Link>
-        </nav>
-        <p role="status">{error}</p>
-        <footer><Link href="/rules">Rules, terms and privacy</Link> · Made by Simon</footer>
-      </div>
+      <Hub friend={friend} busy={busy} error={error} />
     </div>
   );
 }
