@@ -161,6 +161,7 @@ footer .power,.power{position:fixed;right:4px;top:26%;width:34px;min-width:0;hei
 main:not(.race) .table{margin:0 38px}
 .tip{position:absolute;top:8px;left:44px;right:44px;margin:auto;width:fit-content;padding:5px 12px;border-radius:16px;background:#000b;font-size:13px;pointer-events:none;text-align:center}
 .tip.lock{background:#ffe14d;color:#241700;font-weight:800}.tip~.tip{top:auto;bottom:8px}
+.tip.wrong{background:#ff3b30;color:#fff;font-weight:800;border:1px solid #ff9b95;z-index:5;top:8px;bottom:auto}
 @media(max-width:600px){.avatar{width:34px;height:34px;padding:3px}.avatar i{font-size:14px}.player{column-gap:5px}header .slot{width:15px;height:15px}.slot em{width:11px;height:11px;font:900 8px/11px Arial,sans-serif}}
 @media(prefers-reduced-motion:reduce){.avatar.urgent{animation:none}}
 .player>.tray{grid-column:1/-1;margin-top:3px}.avatar{grid-row:1}

@@ -43,6 +43,10 @@ export default function PoolGame({ gameId, mode = 'local', level = 1, stake = 0 
   const [power, setPower] = useState(0);
   const [clock, setClock] = useState({ left: 30, total: 30 });
   const [locked, setLocked] = useState(false);
+  const [lockHint, setLockHint] = useState(false);
+  const lockHintTimer = useRef(null);
+  const [wrongAim, setWrongAim] = useState('');
+  const wrongTimer = useRef(null);
   const [hint, setHint] = useState(true);
   const powerRef = useRef(null);
   const [spin, setSpin] = useState({ x: 0, y: 0 });
@@ -203,7 +207,56 @@ export default function PoolGame({ gameId, mode = 'local', level = 1, stake = 0 
     // Aim first (drag on the table), then pull the power bar and release.
     let lock = false, pullStart = null, left_ = turnLimit(s), turnKey = '', reported = '', shownAt = 0;
     const meter = powerRef.current;
-    const setLock = (v) => { lock = v; setLocked(v); };
+
+    const checkAim = () => {
+      if (!s.groups || s.breaking || s.winner !== null) return '';
+      const c = s.balls[0], dx = Math.cos(angle), dz = Math.sin(angle);
+      let dist = Math.min(
+        dx ? (Math.sign(dx) * (W / 2 - R) - c.x) / dx : Infinity,
+        dz ? (Math.sign(dz) * (H / 2 - R) - c.y) / dz : Infinity
+      );
+      let target = null;
+      for (const b of s.balls) {
+        if (!b.id || b.out) continue;
+        const along = (b.x - c.x) * dx + (b.y - c.y) * dz;
+        const off = Math.abs((b.x - c.x) * dz - (b.y - c.y) * dx);
+        if (along <= 0 || off >= 2 * R) continue;
+        const d = along - Math.sqrt(4 * R * R - off * off);
+        if (d < dist) { dist = d; target = b; }
+      }
+      const onEight = !left(s, s.groups[s.turn]);
+      if (onEight) {
+        return target && target.id === 8 ? '' : '⚠️ You are on the 8-ball! Aim at the 8-ball.';
+      }
+      if (!target) return '⚠️ Aiming at nothing — you will foul!';
+      const mine = target.id !== 8 && ((target.id > 8) === !!s.groups[s.turn]);
+      if (!mine) {
+        const groupName = s.groups[s.turn] ? 'Stripes' : 'Solids';
+        return `⚠️ Wrong ball! You're on ${groupName}.`;
+      }
+      return '';
+    };
+
+    const setLock = (v) => {
+      lock = v;
+      setLocked(v);
+      clearTimeout(lockHintTimer.current);
+      clearTimeout(wrongTimer.current);
+      if (v) {
+        setLockHint(true);
+        lockHintTimer.current = setTimeout(() => setLockHint(false), 3000);
+        const msg = checkAim();
+        if (msg) {
+          setWrongAim(msg);
+          wrongTimer.current = setTimeout(() => setWrongAim(''), 3000);
+        } else {
+          setWrongAim('');
+        }
+      } else {
+        setLockHint(false);
+        setWrongAim('');
+      }
+    };
     const around = (p) => Math.atan2(p.z - s.balls[0].y, p.x - s.balls[0].x);
     const tableDown = el.onpointerdown, tableMove = el.onpointermove, tableUp = el.onpointerup;
     let aimDrag = null;
@@ -408,6 +461,8 @@ export default function PoolGame({ gameId, mode = 'local', level = 1, stake = 0 
       alive = false;
       if (live) sb.removeChannel(live);
       clearTimeout(timer);
+      clearTimeout(lockHintTimer.current);
+      clearTimeout(wrongTimer.current);
       cancelAnimationFrame(frame);
       observer.disconnect();
       audio?.close();
@@ -460,7 +515,8 @@ export default function PoolGame({ gameId, mode = 'local', level = 1, stake = 0 
         {mode === 'table' && <p className="potline">{(TABLES[stake] || TABLES[0]).name} · Pot 🪙 {(TABLES[stake] || TABLES[0]).prize.toLocaleString()}</p>}
         <Shout shout={shout} />
         {hint && <p className="tip">Drag to aim, then drag the power bar and let go</p>}
-        {locked && <p className="tip lock">🔒 Aim locked. Drag power to shoot.</p>}
+        {lockHint && <p className="tip lock">🔒 Aim locked. Drag power to shoot.</p>}
+        {wrongAim && <p className="tip wrong">{wrongAim}</p>}
       </div>
       {gameId && net.joined === 2 && <Chat messages={chat} seat={net.seat} onSend={(t) => sendRef.current(t)} />}
       <footer>
